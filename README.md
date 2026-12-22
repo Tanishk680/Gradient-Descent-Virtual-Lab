@@ -1,6 +1,8 @@
 # Gradient Descent Virtual Lab
 
-An interactive React + Vite virtual lab for understanding gradient descent and fitting linear models to real datasets.
+An interactive React + Vite virtual lab for understanding gradient descent and fitting linear models to real datasets. It now uses a warm "science notebook, modern studio" look, with a rewritten Theory page, short theory-to-Lab shortcuts, and responsive canvas charts.
+
+The design brief and page-by-page plan are in [DESIGN_BRIEF.md](DESIGN_BRIEF.md).
 
 ## Deployed
 
@@ -46,14 +48,15 @@ Tasks are grouped into **Synthetic surfaces** and **Real datasets**:
 - Compare two datasets by final standardized slopes
 - Compare MSE and a robust loss (Huber or MAE) on the same dataset
 
-### Assessment
-A 7-question multiple-choice quiz covering direction of GD, learning rate effects, zig-zagging, momentum, Adam, non-convexity, and start points.
+### Quiz (Assessment)
+A 7-question multiple-choice quiz covering direction of GD, learning rate effects, zig-zagging, momentum, Adam, non-convexity, and start points. It includes progress, answer explanations, a score ring, and a working retry action.
 
 ## Tech Stack
 - React 18, React DOM
 - Vite 5 with `@vitejs/plugin-react`
-- HTML5 Canvas 2D (no chart libraries)
+- HTML5 Canvas 2D (no chart libraries), redrawn at the displayed size for sharp text on desktop and phones
 - Plain CSS
+- Bundled `Fraunces` and `Plus Jakarta Sans` fonts (no external font requests)
 
 ## Getting Started
 
@@ -66,10 +69,14 @@ npm run preview  # preview production build
 
 ## Project Structure
 ```
+DESIGN_BRIEF.md       # Design direction, UI changes, Theory rewrite plan
+public/
+├── favicon.svg       # Custom contour-mark browser icon
+└── fonts/            # Bundled Fraunces + Plus Jakarta Sans files
 src/
-├── App.jsx           # All UI, simulation, tasks, quiz
+├── App.jsx           # UI, illustrations, simulation, tasks, quiz
 ├── main.jsx          # Entry point
-├── styles.css        # Styles
+├── styles.css        # Design system, responsive layout
 ├── data/
 │   └── datasets.js   # Bundled datasets + metadata
 └── lib/
@@ -82,4 +89,4 @@ src/
 - The convergence threshold is loss-specific because MAE's subgradient does not vanish at the minimum.
 - Adam often needs a larger learning rate (e.g. ≥ 0.02) and/or more steps on real datasets than on synthetic bowls.
 - Tab switching keeps the simulation mounted so runs and task history persist.
-- All data is bundled offline — no network calls required.
+- All data and fonts are bundled offline — no network calls required at runtime.
