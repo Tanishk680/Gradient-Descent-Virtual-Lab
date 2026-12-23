@@ -126,6 +126,139 @@ function prepareCanvas(cv, width, height) {
   return { c, W: w, H: h };
 }
 
+function clampNumber(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function roundedRectPath(c, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + rr, y);
+  c.arcTo(x + w, y, x + w, y + h, rr);
+  c.arcTo(x + w, y + h, x, y + h, rr);
+  c.arcTo(x, y + h, x, y, rr);
+  c.arcTo(x, y, x + w, y, rr);
+  c.closePath();
+}
+
+function insideLength(x, y, ux, uy, W, pad) {
+  let t = Infinity;
+  if (ux > 1e-6) t = Math.min(t, (W - pad - x) / ux);
+  else if (ux < -1e-6) t = Math.min(t, (pad - x) / ux);
+  if (uy > 1e-6) t = Math.min(t, (W - pad - y) / uy);
+  else if (uy < -1e-6) t = Math.min(t, (pad - y) / uy);
+  return t;
+}
+
+function drawVectorArrow(c, x, y, ux, uy, desired, color, W) {
+  if (!isFinite(x) || !isFinite(y) || x < 0 || x > W || y < 0 || y > W) return null;
+  const pad = Math.max(10, W * 0.018);
+  const maxT = insideLength(x, y, ux, uy, W, pad);
+  const len = Math.min(desired, maxT - 1);
+  if (!isFinite(len) || len < 9) return null;
+
+  const x1 = x + ux * len, y1 = y + uy * len;
+  const head = Math.max(7, Math.min(11, len * 0.38));
+  const half = head * 0.5;
+  const sx = x1 - ux * head, sy = y1 - uy * head;
+  const wingX = -uy, wingY = ux;
+
+  c.lineCap = "round";
+  c.lineJoin = "round";
+
+  c.strokeStyle = "#FFFDF8";
+  c.lineWidth = 7;
+  c.beginPath(); c.moveTo(x, y); c.lineTo(sx, sy); c.stroke();
+
+  c.fillStyle = "#FFFDF8";
+  c.strokeStyle = "#FFFDF8";
+  c.lineWidth = 5;
+  c.beginPath();
+  c.moveTo(x1, y1);
+  c.lineTo(sx + wingX * half, sy + wingY * half);
+  c.lineTo(sx - wingX * half, sy - wingY * half);
+  c.closePath();
+  c.stroke(); c.fill();
+
+  c.strokeStyle = color;
+  c.lineWidth = 3.2;
+  c.beginPath(); c.moveTo(x, y); c.lineTo(sx, sy); c.stroke();
+
+  c.fillStyle = color;
+  c.beginPath();
+  c.moveTo(x1, y1);
+  c.lineTo(sx + wingX * half, sy + wingY * half);
+  c.lineTo(sx - wingX * half, sy - wingY * half);
+  c.closePath();
+  c.fill();
+
+  return { x0: x, y0: y, x1, y1, ux, uy, len };
+}
+
+function rectsOverlap(a, b, pad = 4) {
+  return a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+}
+
+function pointInRect(px, py, rect, pad = 0) {
+  return px >= rect.x - pad && px <= rect.x + rect.w + pad && py >= rect.y - pad && py <= rect.y + rect.h + pad;
+}
+
+function drawMapLabel(c, text, color, tip, W, placed) {
+  const narrow = W < 470;
+  const fontSize = narrow ? 10 : 11;
+  c.font = `800 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+  const padX = narrow ? 7 : 8;
+  const h = fontSize + 11;
+  const w = Math.ceil(c.measureText(text).width + padX * 2);
+  const pad = Math.max(8, W * 0.012);
+  const minX = Math.min(pad + w / 2, W / 2), maxX = Math.max(W - pad - w / 2, W / 2);
+  const minY = Math.min(pad + h / 2, W / 2), maxY = Math.max(W - pad - h / 2, W / 2);
+
+  const tipClear = 10 + Math.abs(tip.ux) * (w / 2) + Math.abs(tip.uy) * (h / 2);
+  const perpX = -tip.uy, perpY = tip.ux;
+  const sideClear = 9 + Math.abs(perpX) * (w / 2) + Math.abs(perpY) * (h / 2);
+  const midX = tip.x0 + tip.ux * tip.len * 0.65;
+  const midY = tip.y0 + tip.uy * tip.len * 0.65;
+  const candidates = [
+    { cx: tip.x1 + tip.ux * tipClear, cy: tip.y1 + tip.uy * tipClear, bias: 0 },
+    { cx: midX + perpX * sideClear, cy: midY + perpY * sideClear, bias: 12 },
+    { cx: midX - perpX * sideClear, cy: midY - perpY * sideClear, bias: 12 },
+  ];
+
+  let best = null;
+  candidates.forEach((candidate) => {
+    const cx = clampNumber(candidate.cx, minX, maxX);
+    const cy = clampNumber(candidate.cy, minY, maxY);
+    const rect = { x: cx - w / 2, y: cy - h / 2, w, h };
+    let score = candidate.bias + Math.hypot(cx - candidate.cx, cy - candidate.cy) * 2;
+    if (placed.some((box) => rectsOverlap(rect, box))) score += 1200;
+    if (pointInRect(tip.x1, tip.y1, rect, 6)) score += 1500;
+    let hitsShaft = false;
+    for (let t = 0.15; t < 1; t += 0.2) {
+      const px = tip.x0 + tip.ux * tip.len * t;
+      const py = tip.y0 + tip.uy * tip.len * t;
+      if (pointInRect(px, py, rect, 3)) { hitsShaft = true; break; }
+    }
+    if (hitsShaft) score += 900;
+    if (!best || score < best.score) best = { rect, score };
+  });
+
+  const rect = best.rect;
+  placed.push(rect);
+
+  roundedRectPath(c, rect.x, rect.y, rect.w, rect.h, 7);
+  c.fillStyle = "rgba(255,253,248,0.94)";
+  c.fill();
+  c.strokeStyle = color;
+  c.lineWidth = 1.2;
+  c.stroke();
+
+  c.fillStyle = color;
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.fillText(text, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+}
+
 const TASK_GROUPS = [
   { id: "Synthetic surfaces", label: "Synthetic hills", hint: "Learn the moves on surfaces you can see completely." },
   { id: "Real datasets", label: "Real data", hint: "Apply the same rule to a line of best fit." },
@@ -1103,7 +1236,8 @@ function Simulation({ request }) {
       }
     }
     if (run) {
-      const pts = run.path.slice(0, k + 1).map((p) => px(p.x, p.y));
+      const idx = Math.min(Math.max(k, 0), run.path.length - 1);
+      const pts = run.path.slice(0, idx + 1).map((p) => px(p.x, p.y));
       c.lineJoin = "round"; c.lineCap = "round";
       [
         ["#FFFDF8", 8],
@@ -1127,12 +1261,68 @@ function Simulation({ request }) {
     c.beginPath(); c.arc(sa, sb, 10, 0, Math.PI * 2); c.stroke();
     c.strokeStyle = "#162923"; c.lineWidth = 1.8;
     c.beginPath(); c.arc(sa, sb, 12.5, 0, Math.PI * 2); c.stroke();
+
+    if (run) {
+      const idx = Math.min(Math.max(k, 0), run.path.length - 1);
+      const curPt = run.path[idx];
+      const prevPt = idx > 0 ? run.path[idx - 1] : null;
+      const base = prevPt || curPt;
+      const [bx, by] = px(base.x, base.y);
+      const scale = W / 4;
+      const baseVisible = bx >= 0 && bx <= W && by >= 0 && by <= W;
+      const gradX = curPt.gx ?? 0, gradY = curPt.gy ?? 0;
+      const tips = [];
+      const placed = [];
+
+      const gpx = gradX * scale, gpy = -gradY * scale;
+      const gmag = Math.hypot(gpx, gpy);
+      if (baseVisible && isFinite(gmag) && gmag > 1e-6) {
+        const ux = gpx / gmag, uy = gpy / gmag;
+        const minLen = Math.min(44, Math.max(30, W * 0.065));
+        const maxLen = Math.min(96, W * 0.14);
+        const tip = drawVectorArrow(c, bx, by, ux, uy, clampNumber(gmag, minLen, maxLen), C.ink, W);
+        if (tip) tips.push({ ...tip, text: "Gradient · uphill", color: C.ink });
+      }
+
+      if (prevPt && baseVisible) {
+        const mx = curPt.dx !== undefined ? curPt.dx : curPt.x - prevPt.x;
+        const my = curPt.dy !== undefined ? curPt.dy : curPt.y - prevPt.y;
+        const upx = mx * scale, upy = -my * scale;
+        const umag = Math.hypot(upx, upy);
+        if (isFinite(umag) && umag > 1e-6) {
+          const ux = upx / umag, uy = upy / umag;
+          const minLen = Math.min(28, Math.max(18, W * 0.04));
+          const maxLen = Math.min(82, W * 0.12);
+          const tip = drawVectorArrow(c, bx, by, ux, uy, clampNumber(umag, minLen, maxLen), C.teal, W);
+          if (tip) {
+            const dot = mx * gradX + my * gradY;
+            const gradSize = Math.hypot(gradX, gradY);
+            const direction = gradSize > 1e-9 && Math.abs(dot) > 1e-12
+              ? (dot < 0 ? "Update · downhill" : "Update · uphill")
+              : "Update · actual move";
+            tips.push({ ...tip, text: direction, color: C.teal });
+          }
+        }
+      }
+
+      if (prevPt && baseVisible) {
+        c.fillStyle = "#FFFDF8";
+        c.strokeStyle = C.ink;
+        c.lineWidth = 1.8;
+        c.beginPath(); c.arc(bx, by, 4.2, 0, Math.PI * 2); c.fill(); c.stroke();
+      }
+
+      tips.forEach((tip) => drawMapLabel(c, tip.text, tip.color, tip, W, placed));
+    }
   }, [heat, run, k, start, objective, stageW]);
 
   useEffect(() => {
-    if (mode !== "dataset" || !data.current || stageW === 0) return;
-    const scatterH = stageW < 560 ? 260 : Math.round((stageW * 340) / 720);
-    const { c, W, H } = prepareCanvas(data.current, stageW, scatterH);
+    const dcv = data.current;
+    if (mode !== "dataset" || !dcv || stageW === 0) return;
+    const scatterW = Math.round(dcv.clientWidth);
+    if (!scatterW) return;
+    const scatterH = scatterW < 560 ? 260 : Math.round((scatterW * 340) / 720);
+    const { c, W, H } = prepareCanvas(dcv, scatterW, scatterH);
     const ml = 66, mr = 22, mt = 26, mb = 52;
     const pw = W - ml - mr, ph = H - mt - mb;
     c.clearRect(0, 0, W, H);
@@ -1197,8 +1387,13 @@ function Simulation({ request }) {
   useEffect(() => {
     const cv = curve.current;
     if (!cv || stageW === 0) return;
-    const curveH = stageW < 560 ? 210 : Math.round((stageW * 250) / 720);
-    const { c, W, H } = prepareCanvas(curve.current, stageW, curveH);
+    const curveW = Math.round(cv.clientWidth);
+    if (!curveW) return;
+    const desktopFit = window.matchMedia("(min-width: 1280px) and (min-height: 768px)").matches;
+    const curveH = desktopFit
+      ? Math.max(120, Math.min(150, Math.round((curveW * 250) / 720)))
+      : (curveW < 420 ? 210 : Math.round((curveW * 250) / 720));
+    const { c, W, H } = prepareCanvas(cv, curveW, curveH);
     const ml = 68, mr = 22, mt = 20, mb = 40;
     const pw = W - ml - mr, ph = H - mt - mb;
     c.clearRect(0, 0, W, H);
@@ -1368,7 +1563,7 @@ function Simulation({ request }) {
   }
 
   return (
-    <div className="page lab-page">
+    <div className={`page lab-page${mode === "dataset" ? " lab-dataset" : ""}`}>
       <PageIntro
         eyebrow="Lab · Interactive"
         title={<>The Gradient <em>Lab</em></>}
@@ -1377,7 +1572,7 @@ function Simulation({ request }) {
 
       <div className="lab-shell">
         <div className="lab-stage">
-          <section className="view-card" aria-labelledby="landscape-title">
+          <section className="view-card landscape-card" aria-labelledby="landscape-title">
             <div className="view-head">
               <div>
                 <span className="card-kicker">{mode === "dataset" ? "Loss surface · standardized axes" : "Loss landscape"}</span>
@@ -1386,13 +1581,24 @@ function Simulation({ request }) {
               <span className="view-hint"><Icon name="pin" size={15} />Click the map to move the start point</span>
             </div>
             <div className="canvas-frame">
-              <canvas ref={surf} width={720} height={720} onClick={pick} className="surface-canvas" aria-label="Loss surface. Click to set the start point." />
+              <canvas
+                ref={surf}
+                width={720}
+                height={720}
+                onClick={pick}
+                className="surface-canvas"
+                aria-label={run && cur
+                  ? `Loss surface at step ${k} of ${lastStep}. The gradient arrow points uphill.${k > 0 ? " The update arrow shows the move from the old point." : " Move the slider to see the update."}`
+                  : "Loss surface. Click to set the start point."}
+              />
             </div>
             <div className="view-foot">
               <div className="legend">
                 <span><i className="legend-start" />Start</span>
                 <span><i className="legend-path" />Optimizer path</span>
                 <span><i className="legend-best" />Best point</span>
+                {run && <span><i className="legend-gradient" />Gradient · uphill</span>}
+                {run && k > 0 && <span><i className="legend-update" />Update · actual move</span>}
               </div>
               <p className="view-note">
                 {mode === "dataset"
@@ -1402,7 +1608,7 @@ function Simulation({ request }) {
             </div>
           </section>
 
-          <div className={`status-banner is-${status.tone}${diagnosis ? " has-diagnosis" : ""}`}>
+          <div className={`status-banner lab-status is-${status.tone}${diagnosis ? " has-diagnosis" : ""}`}>
             <span className="status-icon"><Icon name={status.icon} size={19} /></span>
             <div className="status-copy">
               {diagnosis && <span className="diagnosis-kicker">Run diagnosis</span>}
@@ -1512,14 +1718,14 @@ function Simulation({ request }) {
 
               <p className="replay-caption">
                 {k === 0
-                  ? "Step 0 is the start point. Move the slider to replay an update."
-                  : "Gradient is measured at the old weight. Update is the actual move: new weight − old weight."}
+                  ? "Step 0 is the start point. The arrow shows the uphill gradient. Move the slider to see the update."
+                  : "Arrows start at the old weight. Gradient points uphill. Update is the actual move, new − old. Arrow lengths are scaled to stay readable."}
               </p>
             </section>
           )}
 
           {mode === "dataset" && (
-            <section className="view-card" aria-labelledby="fit-title">
+            <section className="view-card fit-card" aria-labelledby="fit-title">
               <div className="view-head">
                 <div>
                   <span className="card-kicker">Model fit · original units</span>
@@ -1563,7 +1769,7 @@ function Simulation({ request }) {
             </section>
           )}
 
-          <section className="view-card" aria-labelledby="curve-title">
+          <section className="view-card curve-card" aria-labelledby="curve-title">
             <div className="view-head">
               <div>
                 <span className="card-kicker">Progress</span>
@@ -1657,21 +1863,23 @@ function Simulation({ request }) {
               </div>
             </div>
 
-            <div className="field">
-              <div className="range-head">
-                <label className="field-label" htmlFor="lr-range">Learning rate</label>
-                <output className="value-pill" htmlFor="lr-range">η = {lr}</output>
+            <div className="sliders-row">
+              <div className="field">
+                <div className="range-head">
+                  <label className="field-label" htmlFor="lr-range">Learning rate</label>
+                  <output className="value-pill" htmlFor="lr-range">η = {lr}</output>
+                </div>
+                <input id="lr-range" className="range" type="range" min="0.001" max="0.5" step="0.001" value={lr} onChange={(e) => { setLr(+e.target.value); clearRun(); }} />
+                <div className="range-scale"><span>Smaller steps</span><span>Bigger steps</span></div>
               </div>
-              <input id="lr-range" className="range" type="range" min="0.001" max="0.5" step="0.001" value={lr} onChange={(e) => { setLr(+e.target.value); clearRun(); }} />
-              <div className="range-scale"><span>Smaller steps</span><span>Bigger steps</span></div>
-            </div>
 
-            <div className="field">
-              <div className="range-head">
-                <label className="field-label" htmlFor="steps-range">Number of steps</label>
-                <output className="value-pill" htmlFor="steps-range">{steps}</output>
+              <div className="field">
+                <div className="range-head">
+                  <label className="field-label" htmlFor="steps-range">Number of steps</label>
+                  <output className="value-pill" htmlFor="steps-range">{steps}</output>
+                </div>
+                <input id="steps-range" className="range" type="range" min="10" max="500" step="10" value={steps} onChange={(e) => { setSteps(+e.target.value); clearRun(); }} />
               </div>
-              <input id="steps-range" className="range" type="range" min="10" max="500" step="10" value={steps} onChange={(e) => { setSteps(+e.target.value); clearRun(); }} />
             </div>
 
             <div className="run-row">
@@ -1875,7 +2083,7 @@ export default function App() {
   const ActivePage = active.Page;
 
   return (
-    <div className="app">
+    <div className={`app${tab === "lab" ? " is-lab" : ""}`}>
       <header className="site-header">
         <div className="header-inner">
           <button type="button" className="brand" onClick={() => goTo("overview")} aria-label="Go to the Overview">
