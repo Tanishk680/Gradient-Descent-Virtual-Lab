@@ -1,8 +1,6 @@
 # Gradient Descent Virtual Lab
 
-An interactive React + Vite virtual lab for understanding gradient descent and fitting linear models to real datasets. It now uses a warm "science notebook, modern studio" look, with a rewritten Theory page, short theory-to-Lab shortcuts, and responsive canvas charts.
-
-The design brief and page-by-page plan are in [DESIGN_BRIEF.md](DESIGN_BRIEF.md).
+An interactive React + Vite virtual lab for understanding gradient descent and fitting linear models to real datasets. 
 
 ## Deployed
 
